@@ -13,6 +13,7 @@ import environmentRoutes from './src/routes/environment.routes.js';
 import curlRoutes from './src/routes/curl.routes.js';
 import testScriptRoutes from './src/routes/testscript.routes.js';
 import loadTestRoutes from './src/routes/loadtest.routes.js';
+import bodygenRoutes from './src/routes/bodygen.routes.js';
 
 const app = express();
 
@@ -29,6 +30,7 @@ app.use('/api/environments', environmentRoutes);
 app.use('/api/curl', curlRoutes);
 app.use('/api/test-scripts', testScriptRoutes);
 app.use('/api/load-tests', loadTestRoutes);
+app.use('/api/generate-body', bodygenRoutes);
 
 app.use(errorHandler);
 

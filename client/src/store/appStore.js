@@ -144,6 +144,8 @@ const useAppStore = create((set) => ({
   // --- Ответ сервера ---
   response: null,
   setResponse: (response) => set({ response }),
+  compareBaseline: null,
+  setCompareBaseline: (compareBaseline) => set({ compareBaseline }),
 
   // --- Загрузка (пока идёт запрос) ---
   loading: false,

@@ -1,11 +1,15 @@
 import { useEffect, useState, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import useAppStore from '../store/appStore.js';
-import { getCollections, createCollection, deleteCollection, exportCollection, importCollection } from '../api/collections.js';
+import { getCollections, createCollection, deleteCollection, exportCollection, importCollection, runCollection } from '../api/collections.js';
+import CollectionRunModal from './CollectionRunModal.jsx';
 import { getRequestsByCollection, deleteRequest, createRequest } from '../api/requests.js';
 import { showConfirm } from '../lib/showConfirm.jsx';
 import { showToast } from '../store/toastStore.js';
 import { useI18n } from '../i18n/useI18n.js';
+import {
+  Activity, Clock3, Copy, Download, FileText, FlaskConical, Globe, Play, Plus, Star, Trash2, Upload,
+} from 'lucide-react';
 
 // Сайдбар с деревом коллекций и навигацией
 export default function Sidebar() {
@@ -22,7 +26,9 @@ export default function Sidebar() {
     setCollectionRequests,
     addCollectionRequest,
     removeCollectionRequest,
+    activeEnvironmentId,
   } = useAppStore();
+  const [runModal, setRunModal] = useState(null);
   const [expanded, setExpanded] = useState({});
   const [newColName, setNewColName] = useState('');
   const [adding, setAdding] = useState(false);
@@ -132,9 +138,28 @@ export default function Sidebar() {
     }
   };
 
-  const methodColor = { GET: '#7eb8f7', POST: '#6ee7b7', PUT: '#fbbf77', DELETE: '#f87171', PATCH: '#67e8f9' };
+  const handleRunCollection = async (e, col) => {
+    e.stopPropagation();
+    setRunModal({ name: col.name, loading: true, error: '', report: null });
+    try {
+      const res = await runCollection(col.id, {
+        environmentId: activeEnvironmentId || undefined,
+      });
+      setRunModal({ name: col.name, loading: false, error: '', report: res.data.data });
+    } catch (err) {
+      setRunModal({
+        name: col.name,
+        loading: false,
+        error: err.response?.data?.message || err.message,
+        report: null,
+      });
+    }
+  };
+
+  const methodLabel = (method) => (method === 'DELETE' ? 'DEL' : method);
 
   return (
+    <>
     <aside className="sidebar">
       {/* Верхняя навигация */}
       <nav className="sidebar-nav" aria-label="Main">
@@ -143,46 +168,31 @@ export default function Sidebar() {
           className={`sidebar-nav-btn ${location.pathname === '/' ? 'active' : ''}`}
           onClick={() => navigate('/')}
         >
-          <svg className="sidebar-nav-icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden>
-            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" strokeLinejoin="round" />
-            <path d="M14 2v6h6M10 13h4M10 17h8" strokeLinecap="round" />
-          </svg>
+          <FileText size={18} strokeWidth={1.75} aria-hidden />
           {t('requests', 'Requests')}
         </button>
-        <div className="sidebar-nav-rule" aria-hidden />
         <button
           type="button"
           className={`sidebar-nav-btn ${location.pathname === '/environments' ? 'active' : ''}`}
           onClick={() => navigate('/environments')}
         >
-          <svg className="sidebar-nav-icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden>
-            <circle cx="12" cy="12" r="10" />
-            <path d="M2 12h20M12 2a15.3 15.3 0 0 1 0 20M12 2a15.3 15.3 0 0 0 0 20" strokeLinecap="round" />
-          </svg>
+          <Globe size={18} strokeWidth={1.75} aria-hidden />
           {t('environments', 'Environments')}
         </button>
-        <div className="sidebar-nav-rule" aria-hidden />
         <button
           type="button"
           className={`sidebar-nav-btn ${location.pathname === '/history' ? 'active' : ''}`}
           onClick={() => navigate('/history')}
         >
-          <svg className="sidebar-nav-icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden>
-            <circle cx="12" cy="12" r="10" />
-            <path d="M12 6v6l4 2" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
+          <Clock3 size={18} strokeWidth={1.75} aria-hidden />
           {t('history', 'History')}
         </button>
-        <div className="sidebar-nav-rule" aria-hidden />
         <button
           type="button"
           className={`sidebar-nav-btn ${location.pathname === '/load-testing' ? 'active' : ''}`}
           onClick={() => navigate('/load-testing')}
         >
-          <svg className="sidebar-nav-icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden>
-            <path d="M3 16h3l2-6 3 9 3-7 2 4h5" strokeLinecap="round" strokeLinejoin="round" />
-            <path d="M3 20h18" strokeLinecap="round" />
-          </svg>
+          <Activity size={18} strokeWidth={1.75} aria-hidden />
           {t('loadTesting', 'Load Testing')}
         </button>
       </nav>
@@ -193,8 +203,12 @@ export default function Sidebar() {
       <div className="sidebar-header">
         <span>{t('collections', 'Collections')}</span>
         <div className="sidebar-header-actions">
-          <button className="btn-icon" onClick={() => importRef.current?.click()} title={t('importCollection', 'Import collection')}>↑</button>
-          <button className="btn-icon" onClick={() => setAdding((v) => !v)} title={t('newCollection', 'New collection')}>+</button>
+          <button className="btn-icon" onClick={() => importRef.current?.click()} aria-label={t('importCollection', 'Import collection')}>
+            <Upload size={18} strokeWidth={1.75} />
+          </button>
+          <button className="btn-icon" onClick={() => setAdding((v) => !v)} aria-label={t('newCollection', 'New collection')}>
+            <Plus size={18} strokeWidth={1.75} />
+          </button>
         </div>
       </div>
       <div className="sidebar-search-wrap">
@@ -234,10 +248,22 @@ export default function Sidebar() {
               <span className="col-name">{col.name}</span>
               <button
                 className="btn-icon"
-                title={t('exportCollection', 'Export collection')}
+                title={t('runCollection', 'Run collection')}
+                aria-label={t('runCollection', 'Run collection')}
+                onClick={(e) => handleRunCollection(e, col)}
+              >
+                <Play size={18} strokeWidth={1.75} />
+              </button>
+              <button
+                className="btn-icon"
+                aria-label={t('exportCollection', 'Export collection')}
                 onClick={(e) => { e.stopPropagation(); exportCollection(col.id, col.name); }}
-              >↓</button>
-              <button className="btn-icon danger" onClick={(e) => handleDeleteCol(e, col.id)}>✕</button>
+              >
+                <Download size={18} strokeWidth={1.75} />
+              </button>
+              <button className="btn-icon danger" aria-label={t('deleteCollection', 'Delete collection')} onClick={(e) => handleDeleteCol(e, col.id)}>
+                <Trash2 size={18} strokeWidth={1.75} />
+              </button>
             </div>
             <div className={`request-list-wrap ${expanded[col.id] ? 'expanded' : ''}`}>
               <ul className="request-list">
@@ -257,27 +283,33 @@ export default function Sidebar() {
                     <button
                       type="button"
                       className={`btn-icon ${favoriteRequestIds.includes(req.id) ? 'active-star' : ''}`}
-                      title={t('favorite', 'Favorite')}
+                      aria-label={t('favorite', 'Favorite')}
                       onClick={(e) => { e.stopPropagation(); toggleFavoriteRequest(req.id); }}
                     >
-                      ★
+                      <Star size={18} strokeWidth={1.75} />
                     </button>
-                    <span className="method-badge" style={{ color: methodColor[req.method] || '#ccc' }}>
-                      {req.method}
+                    <span className={`method-badge method-${req.method}`}>
+                      {methodLabel(req.method)}
                     </span>
                     <span className="req-name">{req.name}</span>
                     <div className="req-item-actions" onClick={(e) => e.stopPropagation()}>
                       <button
                         className="btn-icon"
-                        title={t('duplicateRequest', 'Duplicate request')}
+                        aria-label={t('duplicateRequest', 'Duplicate request')}
                         onClick={(e) => handleDuplicateReq(e, col.id, req)}
-                      >⎘</button>
+                      >
+                        <Copy size={18} strokeWidth={1.75} />
+                      </button>
                       <button
                         className="btn-icon"
-                        title={t('testScripts', 'Test scripts')}
+                        aria-label={t('testScripts', 'Test scripts')}
                         onClick={(e) => { e.stopPropagation(); navigate(`/test-scripts/${req.id}`); }}
-                      >⚗</button>
-                      <button className="btn-icon danger" onClick={(e) => handleDeleteReq(e, col.id, req.id)}>✕</button>
+                      >
+                        <FlaskConical size={18} strokeWidth={1.75} />
+                      </button>
+                      <button className="btn-icon danger" aria-label={t('deleteRequest', 'Delete request')} onClick={(e) => handleDeleteReq(e, col.id, req.id)}>
+                        <Trash2 size={18} strokeWidth={1.75} />
+                      </button>
                     </div>
                   </li>
                 ))}
@@ -290,5 +322,15 @@ export default function Sidebar() {
         ))}
       </ul>
     </aside>
+    {runModal && (
+      <CollectionRunModal
+        name={runModal.name}
+        loading={runModal.loading}
+        error={runModal.error}
+        report={runModal.report}
+        onClose={() => setRunModal(null)}
+      />
+    )}
+    </>
   );
 }

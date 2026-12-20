@@ -1,4 +1,5 @@
 import prisma from '../config/db.js';
+import { decodeStoredBody, encodeStoredBody } from '../utils/storedBody.js';
 
 /**
  * Экспортирует коллекцию со всеми запросами в JSON-объект.
@@ -32,10 +33,14 @@ export const exportCollection = async (collectionId, userId) => {
         url: r.url,
         headers: r.headers,
         queryParams: r.queryParams,
-        body: r.body,
+        body: decodeStoredBody(r.body),
         testScripts: r.testScripts.map((s) => ({
           name: s.name,
           code: s.code,
+          description: s.description || '',
+          iterations: s.iterations,
+          intervalMs: s.intervalMs,
+          stopOnFailure: s.stopOnFailure,
         })),
       })),
     },
@@ -81,9 +86,20 @@ export const importCollection = async (userId, data) => {
           url: r.url || '',
           headers: typeof r.headers === 'string' ? r.headers : JSON.stringify(r.headers || {}),
           queryParams: typeof r.queryParams === 'string' ? r.queryParams : JSON.stringify(r.queryParams || {}),
-          body: r.body ? (typeof r.body === 'string' ? r.body : JSON.stringify(r.body)) : null,
+          body: encodeStoredBody(r.body),
           testScripts: r.testScripts?.length
-            ? { create: r.testScripts.map((s) => ({ name: s.name, code: s.code })) }
+            ? {
+              create: r.testScripts.map((s) => ({
+                name: s.name,
+                code: s.code,
+                description: typeof s.description === 'string' ? s.description.slice(0, 4000) : null,
+                iterations: Math.min(30, Math.max(1, Number(s.iterations) || 1)),
+                intervalMs: Math.min(60000, Math.max(0, Number(s.intervalMs) || 0)),
+                stopOnFailure: s.stopOnFailure === undefined
+                  ? true
+                  : !(s.stopOnFailure === false || s.stopOnFailure === 'false' || s.stopOnFailure === 0 || s.stopOnFailure === '0'),
+              })),
+            }
             : undefined,
         })),
       },

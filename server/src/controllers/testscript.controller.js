@@ -1,4 +1,5 @@
 import * as testScriptService from '../services/testscript.service.js';
+import { generateScript } from '../services/scriptgen.service.js';
 
 // GET /api/test-scripts/request/:requestId
 export const getByRequest = async (req, res, next) => {
@@ -21,11 +22,19 @@ export const getById = async (req, res, next) => {
 // Body: { requestId, name, code }
 export const create = async (req, res, next) => {
   try {
-    const { requestId, name, code } = req.body;
+    const { requestId, name, code, description, iterations, intervalMs, stopOnFailure } = req.body;
     if (!requestId || !name || code === undefined) {
       return res.status(400).json({ success: false, message: 'requestId, name and code are required' });
     }
-    const data = await testScriptService.create(req.user.id, { requestId: parseInt(requestId), name, code });
+    const data = await testScriptService.create(req.user.id, {
+      requestId: parseInt(requestId),
+      name,
+      code,
+      description,
+      iterations,
+      intervalMs,
+      stopOnFailure,
+    });
     res.status(201).json({ success: true, data });
   } catch (err) { next(err); }
 };
@@ -46,19 +55,30 @@ export const remove = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+// POST /api/test-scripts/generate
+export const generateCode = async (req, res, next) => {
+  try {
+    const data = await generateScript(req.body || {});
+    res.json({ success: true, data });
+  } catch (err) { next(err); }
+};
+
 // POST /api/test-scripts/:id/run
-// Body: { status, body, headers, durationMs } — данные ответа сервера
+// С готовым ответом { status, body, ... } скрипт только проверяет его.
+// Без status скрипт сам отправляет запрос столько раз, сколько в нём задано.
 export const run = async (req, res, next) => {
   try {
-    const { status, body, headers, durationMs } = req.body;
-    if (status === undefined) {
-      return res.status(400).json({ success: false, message: 'Response data (status, body, headers, durationMs) is required' });
+    const id = parseInt(req.params.id);
+    if (req.body?.status !== undefined) {
+      const { status, body, headers, durationMs, environmentId } = req.body;
+      const data = await testScriptService.run(id, req.user.id, { status, body, headers, durationMs }, {
+        environmentId,
+      });
+      return res.json({ success: true, data });
     }
-    const data = await testScriptService.run(
-      parseInt(req.params.id),
-      req.user.id,
-      { status, body, headers, durationMs }
-    );
+    const data = await testScriptService.runScheduled(id, req.user.id, {
+      environmentId: req.body?.environmentId,
+    });
     res.json({ success: true, data });
   } catch (err) { next(err); }
 };

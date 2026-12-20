@@ -1,4 +1,9 @@
 import prisma from '../config/db.js';
+import { decodeStoredBody, encodeStoredBody } from '../utils/storedBody.js';
+
+const present = (request) => (
+  request ? { ...request, body: decodeStoredBody(request.body) } : request
+);
 
 // Получить все запросы в коллекции
 export const getByCollection = async (collectionId, userId) => {
@@ -12,10 +17,11 @@ export const getByCollection = async (collectionId, userId) => {
     throw err;
   }
 
-  return prisma.request.findMany({
+  const requests = await prisma.request.findMany({
     where: { collectionId },
     orderBy: { createdAt: 'desc' },
   });
+  return requests.map(present);
 };
 
 // Получить один запрос по id
@@ -29,7 +35,7 @@ export const getById = async (id, userId) => {
     err.status = 404;
     throw err;
   }
-  return request;
+  return present(request);
 };
 
 // Создать запрос в коллекции
@@ -43,17 +49,18 @@ export const create = async (userId, { name, method, url, headers, queryParams, 
     throw err;
   }
 
-  return prisma.request.create({
+  const created = await prisma.request.create({
     data: {
       name,
       method,
       url,
       headers: JSON.stringify(headers || {}),
       queryParams: JSON.stringify(queryParams || {}),
-      body: body ? JSON.stringify(body) : null,
+      body: encodeStoredBody(body),
       collectionId,
     },
   });
+  return present(created);
 };
 
 // Обновить запрос
@@ -67,7 +74,7 @@ export const update = async (id, userId, data) => {
     throw err;
   }
 
-  return prisma.request.update({
+  const updated = await prisma.request.update({
     where: { id },
     data: {
       ...(data.name && { name: data.name }),
@@ -75,9 +82,10 @@ export const update = async (id, userId, data) => {
       ...(data.url && { url: data.url }),
       ...(data.headers && { headers: JSON.stringify(data.headers) }),
       ...(data.queryParams && { queryParams: JSON.stringify(data.queryParams) }),
-      ...(data.body !== undefined && { body: data.body ? JSON.stringify(data.body) : null }),
+      ...(data.body !== undefined && { body: encodeStoredBody(data.body) }),
     },
   });
+  return present(updated);
 };
 
 // Удалить запрос

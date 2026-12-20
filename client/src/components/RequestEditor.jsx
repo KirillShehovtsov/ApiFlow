@@ -1,13 +1,15 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import useAppStore from '../store/appStore.js';
 import { executeRequest } from '../api/proxy.js';
 import { createRequest, updateRequest } from '../api/requests.js';
 import { getCollections } from '../api/collections.js';
 import CurlImportModal from './CurlImportModal.jsx';
+import BodyGenerateModal from './BodyGenerateModal.jsx';
+import KVEditor from './KVEditor.jsx';
 import { showToast } from '../store/toastStore.js';
 import { useI18n } from '../i18n/useI18n.js';
 
-const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
+const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
 
 const VAR_PATTERN = /\{\{\s*([^{}\s]+)\s*\}\}/g;
 
@@ -56,58 +58,6 @@ console.log(response.data);`,
   };
 };
 
-// Вынесен за пределы RequestEditor — иначе React пересоздаёт компонент
-// при каждом изменении стейта и инпут теряет фокус
-function KVEditor({ value, onChange }) {
-  const { t } = useI18n();
-  // Храним entries локально чтобы пустые ключи не удалялись во время ввода
-  const entries = Object.entries(value || {});
-
-  const update = (idx, field, val) => {
-    const next = [...entries];
-    next[idx] = field === 'key'
-      ? [val, next[idx][1]]
-      : [next[idx][0], val];
-    // Передаём все записи включая с пустым ключом — фильтрация при отправке
-    onChange(Object.fromEntries(next));
-  };
-
-  const add = () => {
-    // Добавляем новую пустую строку с уникальным временным ключом
-    const tempKey = `__new_${Date.now()}`;
-    onChange({ ...value, [tempKey]: '' });
-  };
-
-  const remove = (idx) => {
-    const next = entries.filter((_, i) => i !== idx);
-    onChange(Object.fromEntries(next));
-  };
-
-  return (
-    <div className="kv-editor">
-      {entries.map(([k, v], i) => (
-        <div key={i} className="kv-row">
-          <input
-            placeholder={t('key', 'Key')}
-            value={k.startsWith('__new_') ? '' : k}
-            onChange={(e) => update(i, 'key', e.target.value)}
-          />
-          <input
-            placeholder={t('value', 'Value')}
-            value={v}
-            onChange={(e) => update(i, 'value', e.target.value)}
-          />
-          <button className="btn-icon danger" onClick={() => remove(i)}>✕</button>
-        </div>
-      ))}
-      <button type="button" className="btn-add-kv" onClick={add}>
-        <span className="btn-add-kv__icon" aria-hidden>+</span>
-        {t('add', 'Add')}
-      </button>
-    </div>
-  );
-}
-
 // Редактор запроса — URL-строка, метод, вкладки params/headers/body
 export default function RequestEditor() {
   const { t } = useI18n();
@@ -131,6 +81,7 @@ export default function RequestEditor() {
   const [saveName, setSaveName] = useState('');
   const [saveColId, setSaveColId] = useState('');
   const [curlModal, setCurlModal] = useState(false);
+  const [genModal, setGenModal] = useState(false);
   const [snippetModal, setSnippetModal] = useState(false);
   const [snippetTab, setSnippetTab] = useState('curl');
   const [methodMenuOpen, setMethodMenuOpen] = useState(false);
@@ -152,30 +103,31 @@ export default function RequestEditor() {
     Object.entries(obj || {}).filter(([k]) => k && !k.startsWith('__new_') && k.trim() !== '')
   );
 
-  const getResolvedRequestData = () => {
+  const getResolvedRequestData = (request = activeRequest) => {
     const activeEnvironment = environments.find((env) => env.id === activeEnvironmentId);
     const envVars = Object.fromEntries((activeEnvironment?.variables || [])
       .filter((item) => item?.key)
       .map((item) => [String(item.key).trim(), item.value ?? '']));
-    const localVars = cleanObj(activeRequest.localVariables);
+    const localVars = cleanObj(request.localVariables);
     const mergedVars = { ...envVars, ...localVars };
 
     return {
-      method: activeRequest.method,
-      url: resolveTemplate(activeRequest.url, mergedVars),
-      headers: resolveObjectTemplates(cleanObj(activeRequest.headers), mergedVars),
-      queryParams: resolveObjectTemplates(cleanObj(activeRequest.queryParams), mergedVars),
-      body: resolveTemplate(activeRequest.body || '', mergedVars) || undefined,
+      method: request.method,
+      url: resolveTemplate(request.url, mergedVars),
+      headers: resolveObjectTemplates(cleanObj(request.headers), mergedVars),
+      queryParams: resolveObjectTemplates(cleanObj(request.queryParams), mergedVars),
+      body: resolveTemplate(request.body || '', mergedVars) || undefined,
     };
   };
 
   // Отправить запрос
-  const handleSend = async () => {
-    if (!activeRequest.url) return;
+  const handleSend = async (override) => {
+    const source = override?.url ? { ...activeRequest, ...override } : activeRequest;
+    if (!source.url) return;
     setLoading(true);
     setResponse(null);
     try {
-      const resolved = getResolvedRequestData();
+      const resolved = getResolvedRequestData(source);
       const res = await executeRequest(resolved);
       setResponse(res.data.data);
     } catch (e) {
@@ -183,6 +135,38 @@ export default function RequestEditor() {
     } finally {
       setLoading(false);
     }
+  };
+
+  useEffect(() => {
+    const onKeyDown = (event) => {
+      if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+        event.preventDefault();
+        handleSend();
+      }
+    };
+    const onExample = () => {
+      const demo = { method: 'GET', url: 'https://jsonplaceholder.typicode.com/todos/1' };
+      updateActiveRequest(demo);
+      handleSend(demo);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('apiflow:try-example', onExample);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('apiflow:try-example', onExample);
+    };
+  });
+
+  const filledCount = (value) => Object.entries(value || {}).filter(([key, item]) => (
+    key && !key.startsWith('__new_') && key.trim() && String(item ?? '').trim()
+  )).length;
+
+  const tabCount = (tabKey) => {
+    if (tabKey === 'params') return filledCount(activeRequest.queryParams);
+    if (tabKey === 'headers') return filledCount(activeRequest.headers);
+    if (tabKey === 'variables') return filledCount(activeRequest.localVariables);
+    if (tabKey === 'body') return activeRequest.body?.trim() ? 1 : 0;
+    return 0;
   };
 
   // Сохранить запрос в коллекцию
@@ -258,35 +242,37 @@ export default function RequestEditor() {
     <div className="request-editor">
       {/* URL-строка */}
       <div className="url-bar">
-        <div className={`method-select-wrap method-select-wrap--${activeRequest.method}`}>
-          <select
-            className={`method-select ${methodMenuOpen ? 'open' : ''}`}
-            value={activeRequest.method}
-            onChange={(e) => updateActiveRequest({ method: e.target.value })}
-            onFocus={() => setMethodMenuOpen(true)}
-            onBlur={() => setMethodMenuOpen(false)}
-            onClick={() => setMethodMenuOpen(true)}
-            aria-label="HTTP method"
-          >
-            {METHODS.map((m) => <option key={m}>{m}</option>)}
-          </select>
+        <div className="request-capsule">
+          <div className="method-select-wrap">
+            <select
+              className={`method-select method-${activeRequest.method} ${methodMenuOpen ? 'open' : ''}`}
+              value={activeRequest.method}
+              onChange={(e) => updateActiveRequest({ method: e.target.value })}
+              onFocus={() => setMethodMenuOpen(true)}
+              onBlur={() => setMethodMenuOpen(false)}
+              onClick={() => setMethodMenuOpen(true)}
+              aria-label="HTTP method"
+            >
+              {METHODS.map((m) => <option key={m}>{m}</option>)}
+            </select>
+          </div>
+          <div className="url-field">
+            <input
+              className="url-input url-input-full"
+              placeholder={t('requestUrlPlaceholder', 'https://api.example.com/users or {{baseUrl}}/users')}
+              value={activeRequest.url}
+              onChange={(e) => updateActiveRequest({ url: e.target.value })}
+              onKeyDown={(e) => e.key === 'Enter' && handleSend()}
+              aria-label="Request URL"
+            />
+          </div>
+          <button className="btn-send" onClick={() => handleSend()} disabled={loading}>
+            {loading ? '…' : t('send', 'Send')}
+          </button>
         </div>
-        <div className="url-field">
-          <input
-            className="url-input url-input-full"
-            placeholder={t('requestUrlPlaceholder', 'https://api.example.com or {{baseUrl}}')}
-            value={activeRequest.url}
-            onChange={(e) => updateActiveRequest({ url: e.target.value })}
-            onKeyDown={(e) => e.key === 'Enter' && handleSend()}
-            aria-label="Request URL"
-          />
-        </div>
-        <button className="btn-send" onClick={handleSend} disabled={loading}>
-          {loading ? '…' : t('send', 'Send')}
-        </button>
-        <button className="btn-save" onClick={openSaveModal}>{t('save', 'Save')}</button>
-        <button className="btn-save" onClick={() => setSnippetModal(true)}>{t('code', 'Code')}</button>
-        <button className="btn-curl" onClick={() => setCurlModal(true)} title={t('importFromCurl', 'Import from cURL')}>
+        <button className="btn-quiet" onClick={openSaveModal}>{t('save', 'Save')}</button>
+        <button className="btn-quiet" onClick={() => setSnippetModal(true)}>{t('code', 'Code')}</button>
+        <button className="btn-quiet" onClick={() => setCurlModal(true)} aria-label={t('importFromCurl', 'Import from cURL')}>
           cURL
         </button>
       </div>
@@ -303,6 +289,7 @@ export default function RequestEditor() {
               : tabKey === 'headers' ? t('headers', 'Headers')
               : tabKey === 'body' ? t('body', 'Body')
               : t('variables', 'Variables')}
+            {tabCount(tabKey) > 0 && <span className="tab-count">{tabCount(tabKey)}</span>}
           </button>
         ))}
       </div>
@@ -313,6 +300,7 @@ export default function RequestEditor() {
           <KVEditor
             value={activeRequest.queryParams}
             onChange={(v) => updateActiveRequest({ queryParams: v })}
+            addLabel={t('addParam', 'Add parameter')}
           />
         )}
         {tab === 'headers' && (
@@ -322,12 +310,22 @@ export default function RequestEditor() {
           />
         )}
         {tab === 'body' && (
-          <textarea
-            className="body-editor"
-            placeholder='{"key": "value"}'
-            value={activeRequest.body}
-            onChange={(e) => updateActiveRequest({ body: e.target.value })}
-          />
+          <div className="body-panel">
+            {activeRequest.method === 'GET' && (
+              <p className="body-hint">{t('getBodyHint', 'GET does not send a body. Choose POST or PUT to add JSON.')}</p>
+            )}
+            <div className="body-toolbar">
+              <button type="button" className="btn-save" onClick={() => setGenModal(true)}>
+                {t('generateBody', 'Generate body')}
+              </button>
+            </div>
+            <textarea
+              className="body-editor"
+              placeholder='{"key": "value"}'
+              value={activeRequest.body}
+              onChange={(e) => updateActiveRequest({ body: e.target.value })}
+            />
+          </div>
         )}
         {tab === 'variables' && (
           <KVEditor
@@ -341,6 +339,12 @@ export default function RequestEditor() {
         <CurlImportModal
           onClose={() => setCurlModal(false)}
           onImport={handleCurlImport}
+        />
+      )}
+      {genModal && (
+        <BodyGenerateModal
+          onClose={() => setGenModal(false)}
+          onApply={(body) => updateActiveRequest({ body })}
         />
       )}
 

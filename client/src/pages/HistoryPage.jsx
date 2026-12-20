@@ -7,6 +7,7 @@ import Navbar from '../components/Navbar.jsx';
 import { showConfirm } from '../lib/showConfirm.jsx';
 import { showToast } from '../store/toastStore.js';
 import { useI18n } from '../i18n/useI18n.js';
+import CompareView from '../components/CompareView.jsx';
 
 export default function HistoryPage() {
   const { t } = useI18n();
@@ -15,6 +16,8 @@ export default function HistoryPage() {
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [compareOpen, setCompareOpen] = useState(false);
 
   useEffect(() => {
     getHistory(50)
@@ -68,6 +71,25 @@ export default function HistoryPage() {
     navigate('/');
   };
 
+  const toggleSelect = (id) => {
+    setSelectedIds((prev) => {
+      if (prev.includes(id)) return prev.filter((item) => item !== id);
+      if (prev.length >= 2) return [prev[1], id];
+      return [...prev, id];
+    });
+  };
+
+  const selectedItems = selectedIds
+    .map((id) => history.find((item) => item.id === id))
+    .filter(Boolean);
+
+  const toResponse = (item) => ({
+    status: item.responseData?.status,
+    body: item.responseData?.body,
+    headers: item.responseData?.headers || {},
+    durationMs: item.responseData?.durationMs ?? item.durationMs,
+  });
+
   const statusColor = (s) =>
     !s ? '#888' : s >= 500 ? '#f93e3e' : s >= 400 ? '#fca130' : '#49cc90';
 
@@ -83,6 +105,15 @@ export default function HistoryPage() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
+          {history.length > 0 && (
+            <button
+              className="btn-secondary"
+              disabled={selectedItems.length !== 2}
+              onClick={() => setCompareOpen(true)}
+            >
+              {t('compare', 'Compare')}
+            </button>
+          )}
           {history.length > 0 && (
             <button className="btn-danger" onClick={handleClear}>{t('clearAll', 'Clear all')}</button>
           )}
@@ -104,6 +135,13 @@ export default function HistoryPage() {
             })
             .map((item) => (
             <li key={item.id} className="request-history-item">
+              <input
+                type="checkbox"
+                className="history-compare-check"
+                checked={selectedIds.includes(item.id)}
+                onChange={() => toggleSelect(item.id)}
+                aria-label={t('compare', 'Compare')}
+              />
               <div className="request-history-main" onClick={() => openInEditor(item)}>
                 <span
                   className="method-badge history-method-badge"
@@ -124,6 +162,22 @@ export default function HistoryPage() {
             </li>
           ))}
         </ul>
+        {compareOpen && selectedItems.length === 2 && (
+          <div className="modal-overlay" onClick={() => setCompareOpen(false)}>
+            <div className="modal compare-modal" onClick={(e) => e.stopPropagation()}>
+              <h3>{t('compareResponses', 'Compare responses')}</h3>
+              <CompareView
+                left={toResponse(selectedItems[0])}
+                right={toResponse(selectedItems[1])}
+                leftLabel={`${selectedItems[0].requestData.method} ${selectedItems[0].requestData.url}`}
+                rightLabel={`${selectedItems[1].requestData.method} ${selectedItems[1].requestData.url}`}
+              />
+              <div className="modal-actions">
+                <button type="button" onClick={() => setCompareOpen(false)}>{t('close', 'Close')}</button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

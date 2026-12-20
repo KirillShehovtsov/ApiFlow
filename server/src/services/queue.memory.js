@@ -2,13 +2,14 @@
  * In-memory очередь задач (замена BullMQ для работы без Redis)
  * Использует JavaScript Map для хранения задач
  */
+import { randomUUID } from 'node:crypto';
+
 const queuesByName = new Map();
 
 class MemoryQueue {
   constructor(name) {
     this.name = name;
     this.jobs = new Map();
-    this.jobCounter = 0;
     this.workers = [];
     queuesByName.set(name, this);
   }
@@ -17,7 +18,7 @@ class MemoryQueue {
    * Добавить задачу в очередь
    */
   async add(jobName, data, options = {}) {
-    const jobId = String(++this.jobCounter);
+    const jobId = randomUUID();
     const job = {
       id: jobId,
       name: jobName,

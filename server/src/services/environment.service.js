@@ -82,6 +82,29 @@ export const remove = async (id, userId) => {
   return prisma.environment.delete({ where: { id } });
 };
 
+// Обновить или добавить отдельные ключи, не стирая остальные переменные окружения.
+export const mergeVariables = async (environmentId, userId, updates) => {
+  const env = await getById(environmentId, userId);
+  for (const { key, value } of updates) {
+    const matches = env.variables.filter((item) => item.key === key);
+    if (matches.length) {
+      await prisma.environmentVariable.updateMany({
+        where: { environmentId, key },
+        data: { value },
+      });
+      matches.forEach((item) => {
+        item.value = value;
+      });
+    } else {
+      const created = await prisma.environmentVariable.create({
+        data: { key, value, environmentId },
+      });
+      env.variables.push(created);
+    }
+  }
+  return env;
+};
+
 // Получить переменные окружения в виде плоского объекта { key: value }
 // Используется в proxy-сервисе для подстановки {{variable}}
 export const getVariablesMap = async (environmentId, userId) => {

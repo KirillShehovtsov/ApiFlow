@@ -1,4 +1,10 @@
-import { interpolate, interpolateObject } from '../src/services/proxy.service.js';
+import { jest } from '@jest/globals';
+
+jest.unstable_mockModule('../src/config/db.js', () => ({
+  default: {},
+}));
+
+const { interpolate, interpolateObject } = await import('../src/services/proxy.service.js');
 
 describe('environment variable interpolation', () => {
   test('interpolate replaces known variables', () => {

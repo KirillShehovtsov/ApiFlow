@@ -15,11 +15,15 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
-// Если сервер вернул 401 — токен протух, чистим стор и редиректим на логин
+// 401 на защищённом запросе значит, что сессия недействительна.
+// Ошибка входа и неверный текущий пароль сюда не попадают: логин остаётся на форме,
+// а смена пароля отвечает 400, чтобы не сбрасывать уже выданную сессию.
 api.interceptors.response.use(
   (res) => res,
   (err) => {
-    if (err.response?.status === 401) {
+    const url = String(err.config?.url || '');
+    const isAuthAttempt = url.includes('/auth/login') || url.includes('/auth/register');
+    if (err.response?.status === 401 && !isAuthAttempt && window.location.pathname !== '/login') {
       localStorage.removeItem('token');
       window.location.href = '/login';
     }

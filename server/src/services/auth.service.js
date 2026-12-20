@@ -88,7 +88,7 @@ export const updateProfile = async (userId, { name, email, currentPassword, newP
     const isMatch = await bcrypt.compare(currentPassword, user.passwordHash);
     if (!isMatch) {
       const err = new Error('Current password is incorrect');
-      err.status = 401;
+      err.status = 400;
       throw err;
     }
     

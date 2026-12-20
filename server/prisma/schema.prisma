@@ -24,8 +24,9 @@ model Collection {
   name      String
   userId    Int
   createdAt DateTime  @default(now())
-  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
   requests  Request[]
+  runs      CollectionRun[]
 }
 
 model Request {
@@ -60,19 +61,24 @@ model EnvironmentVariable {
 }
 
 model TestScript {
-  id        Int       @id @default(autoincrement())
-  name      String
-  code      String    @db.NVarChar(Max)
-  requestId Int
-  createdAt DateTime  @default(now())
-  runs      TestRun[]
-  request   Request   @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  id             Int       @id @default(autoincrement())
+  name           String
+  code           String    @db.NVarChar(Max)
+  description    String?   @db.NVarChar(Max)
+  iterations     Int       @default(1)
+  intervalMs     Int       @default(0)
+  stopOnFailure  Boolean   @default(true)
+  requestId      Int
+  createdAt      DateTime  @default(now())
+  runs           TestRun[]
+  request        Request   @relation(fields: [requestId], references: [id], onDelete: Cascade)
 }
 
 model TestRun {
   id           Int          @id @default(autoincrement())
   testScriptId Int
   status       String
+  summaryData  String?      @db.NVarChar(Max)
   createdAt    DateTime     @default(now())
   results      TestResult[]
   testScript   TestScript   @relation(fields: [testScriptId], references: [id], onDelete: Cascade)
@@ -81,6 +87,7 @@ model TestRun {
 model TestResult {
   id        Int     @id @default(autoincrement())
   runId     Int
+  iteration Int     @default(1)
   assertion String
   passed    Boolean
   message   String?
@@ -95,6 +102,17 @@ model RequestHistory {
   durationMs   Int
   createdAt    DateTime @default(now())
   user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model CollectionRun {
+  id           Int        @id @default(autoincrement())
+  collectionId Int
+  status       String
+  reportData   String     @db.NVarChar(Max)
+  createdAt    DateTime   @default(now())
+  collection   Collection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+
+  @@index([collectionId])
 }
 
 model LoadTestReport {

@@ -3,35 +3,46 @@ import { useParams } from 'react-router-dom';
 import Navbar from '../components/Navbar.jsx';
 import {
   getScriptsByRequest, createScript, updateScript,
-  deleteScript, runScript, getScriptRuns,
+  deleteScript, runScript, getScriptRuns, generateScriptCode,
 } from '../api/testscripts.js';
 import { getRequestById } from '../api/requests.js';
-import { executeRequest } from '../api/proxy.js';
 import useAppStore from '../store/appStore.js';
 import { showConfirm } from '../lib/showConfirm.jsx';
 import { useI18n } from '../i18n/useI18n.js';
+import { downloadJson } from '../lib/downloadJson.js';
+import { showToast } from '../store/toastStore.js';
+import { getEnvironments } from '../api/environments.js';
 
-// Примеры кода для подсказки новым пользователям
-const CODE_TEMPLATE = `// Доступные объекты:
-// pm.response.status  — HTTP статус (200, 404, ...)
-// pm.response.body    — тело ответа (объект или строка)
-// pm.response.time    — время ответа в мс
-// pm.test(name, fn)   — объявить тест
-// pm.expect(val)      — ассерты
-
-pm.test("Status is 200", () => {
-  pm.expect(pm.response.status).to.equal(200);
-});
-
-pm.test("Response time < 1000ms", () => {
-  pm.expect(pm.response.time).to.be.below(1000);
-});
-
-pm.test("Body has items", () => {
-  const body = pm.response.body;
-  pm.expect(Array.isArray(body)).to.equal(true);
-});
+const CODE_TEMPLATE = `status = 200
+time < 1000
+body.id = 1
+body.id exists
+save body.id as todoId
 `;
+
+const SYNTAX_LINES = `status = 200
+status != 404
+time < 1000
+time >= 100
+body.id = 1
+body.title != "draft"
+body.title includes "текст"
+body.id exists
+save body.id as todoId
+
+# комментарий
+// комментарий`;
+
+const PROMPT_EXAMPLE = `статус 200, время меньше 500
+id существует
+title содержит "todo"
+сохрани id как todoId`;
+
+const SYNTAX_JAVASCRIPT = `pm.test("status", () => {
+  pm.expect(pm.response.status).to.equal(200);
+  pm.expect(pm.response.time).to.be.below(1000);
+  pm.environment.set("todoId", pm.response.body.id);
+});`;
 
 export default function TestScriptsPage() {
   const { t } = useI18n();
@@ -41,13 +52,23 @@ export default function TestScriptsPage() {
   const [request, setRequest] = useState(null);
   const [scripts, setScripts] = useState([]);
   const [selected, setSelected] = useState(null);   // id выбранного скрипта
-  const [form, setForm] = useState({ name: '', code: CODE_TEMPLATE });
+  const [form, setForm] = useState({
+    name: '',
+    description: '',
+    code: CODE_TEMPLATE,
+    iterations: 1,
+    intervalMs: 0,
+    stopOnFailure: true,
+  });
   const [runs, setRuns] = useState([]);
   const [running, setRunning] = useState(false);
   const [lastResult, setLastResult] = useState(null);
   const [liveRun, setLiveRun] = useState(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('editor'); // editor | runs
+  const [syntaxOpen, setSyntaxOpen] = useState(false);
+  const [generating, setGenerating] = useState(false);
+  const [genNote, setGenNote] = useState('');
   const wsRef = useRef(null);
 
   useEffect(() => {
@@ -63,7 +84,7 @@ export default function TestScriptsPage() {
         if (data.type !== 'test-script:update') return;
         const payload = data.payload || {};
         if (payload.event === 'started') {
-          setLiveRun({ runId: payload.runId, status: 'running', results: [] });
+          setLiveRun({ runId: payload.runId, status: 'running', results: [], summary: payload.summary || null });
           setActiveTab('runs');
           return;
         }
@@ -72,6 +93,7 @@ export default function TestScriptsPage() {
             runId: payload.runId,
             status: 'running',
             results: payload.results || [],
+            summary: payload.summary || null,
           });
           setActiveTab('runs');
           return;
@@ -81,6 +103,7 @@ export default function TestScriptsPage() {
             runId: payload.runId,
             status: payload.status,
             results: payload.results || [],
+            summary: payload.summary || null,
           });
         }
       } catch {
@@ -92,6 +115,12 @@ export default function TestScriptsPage() {
       ws.close();
       wsRef.current = null;
     };
+  }, []);
+
+  useEffect(() => {
+    getEnvironments()
+      .then((res) => useAppStore.setState({ environments: res.data.data }))
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -109,7 +138,15 @@ export default function TestScriptsPage() {
   // Открыть скрипт для редактирования
   const openScript = async (script) => {
     setSelected(script.id);
-    setForm({ name: script.name, code: script.code });
+    setForm({
+      name: script.name,
+      description: script.description || '',
+      code: script.code,
+      iterations: script.iterations || 1,
+      intervalMs: script.intervalMs || 0,
+      stopOnFailure: script.stopOnFailure !== false,
+    });
+    setGenNote('');
     setLastResult(null);
     // Загружаем историю запусков
     const res = await getScriptRuns(script.id);
@@ -127,7 +164,15 @@ export default function TestScriptsPage() {
   // Новый скрипт
   const newScript = () => {
     setSelected('new');
-    setForm({ name: '', code: CODE_TEMPLATE });
+    setForm({
+      name: '',
+      description: '',
+      code: CODE_TEMPLATE,
+      iterations: 1,
+      intervalMs: 0,
+      stopOnFailure: true,
+    });
+    setGenNote('');
     setRuns([]);
     setLastResult(null);
     setActiveTab('editor');
@@ -146,7 +191,9 @@ export default function TestScriptsPage() {
         const res = await updateScript(selected, form);
         setScripts((prev) => prev.map((s) => s.id === selected ? res.data.data : s));
       }
-    } catch (err) { console.error(err); }
+    } catch (err) {
+      showToast(err.response?.data?.message || t('saveFailed', 'Could not save the script'), 'error');
+    }
   };
 
   // Запустить скрипт — сначала выполняем запрос, потом прогоняем скрипт
@@ -156,20 +203,23 @@ export default function TestScriptsPage() {
     setLastResult(null);
     setLiveRun(null);
     try {
-      // 1. Выполняем HTTP-запрос
-      const proxyRes = await executeRequest({
-        method: request.method,
-        url: request.url,
-        headers: JSON.parse(request.headers || '{}'),
-        queryParams: JSON.parse(request.queryParams || '{}'),
-        body: request.body || undefined,
+      const saved = await updateScript(selected, {
+        name: form.name,
+        description: form.description,
+        code: form.code,
+        iterations: Number(form.iterations) || 1,
+        intervalMs: Number(form.intervalMs) || 0,
+        stopOnFailure: form.stopOnFailure,
+      });
+      setScripts((prev) => prev.map((script) => (script.id === selected ? saved.data.data : script)));
+
+      const runRes = await runScript(selected, {
         environmentId: activeEnvironmentId || undefined,
       });
-
-      const responseData = proxyRes.data.data;
-
-      // 2. Прогоняем тест-скрипт против полученного ответа
-      const runRes = await runScript(selected, responseData);
+      if (activeEnvironmentId) {
+        const environments = await getEnvironments();
+        useAppStore.setState({ environments: environments.data.data });
+      }
       setLastResult(runRes.data.data);
       setLiveRun((prev) => prev?.runId === runRes.data.data.runId ? { ...prev, status: runRes.data.data.status } : prev);
 
@@ -178,7 +228,7 @@ export default function TestScriptsPage() {
       setRuns(runsRes.data.data);
       setActiveTab('runs');
     } catch (err) {
-      console.error(err);
+      showToast(err.response?.data?.message || t('scriptRunFailed', 'Could not run the script'), 'error');
     } finally {
       setRunning(false);
     }
@@ -193,6 +243,33 @@ export default function TestScriptsPage() {
     await deleteScript(id);
     setScripts((prev) => prev.filter((s) => s.id !== id));
     if (selected === id) { setSelected(null); setLastResult(null); }
+  };
+
+  const handleGenerate = async () => {
+    const description = form.description.trim();
+    if (!description || generating) return;
+    setGenerating(true);
+    setGenNote('');
+    try {
+      const res = await generateScriptCode({
+        description,
+        method: request?.method,
+        url: request?.url,
+      });
+      const data = res.data.data;
+      setForm((current) => ({ ...current, code: data.code || '' }));
+      const note = data.source === 'model'
+        ? t('generatedScriptByModel', 'Generated by the model')
+        : data.fallback
+          ? t('generatedScriptFallback', 'The model did not answer, so the code was built from the description')
+          : t('generatedScriptLocally', 'No model key is set, so the code was built from the description');
+      setGenNote(data.warning && !data.fallback ? `${note}. ${data.warning}` : note);
+      setActiveTab('editor');
+    } catch (err) {
+      showToast(err.response?.data?.message || t('scriptGenerationFailed', 'Could not generate the script'), 'error');
+    } finally {
+      setGenerating(false);
+    }
   };
 
   const statusColor = (s) => s === 'passed' ? 'var(--green)' : s === 'failed' ? 'var(--red)' : 'var(--text-muted)';
@@ -248,6 +325,31 @@ export default function TestScriptsPage() {
               <div className="ts-editor-actions">
                 <button className="btn-save" onClick={handleSave}>{t('save', 'Save')}</button>
                 <button
+                  className="btn-save"
+                  onClick={() => {
+                    downloadJson(`test-report-${form.name || 'script'}.json`, {
+                      exportedAt: new Date().toISOString(),
+                      request: request
+                        ? { id: request.id, name: request.name, method: request.method, url: request.url }
+                        : { id: Number(requestId) },
+                      script: {
+                        id: selected === 'new' ? null : selected,
+                        name: form.name,
+                        description: form.description,
+                        code: form.code,
+                        iterations: Number(form.iterations) || 1,
+                        intervalMs: Number(form.intervalMs) || 0,
+                        stopOnFailure: form.stopOnFailure,
+                      },
+                      latest: lastResult,
+                      runs,
+                    });
+                    showToast(t('reportExported', 'Report exported'), 'success');
+                  }}
+                >
+                  {t('exportReport', 'Export report')}
+                </button>
+                <button
                   className="btn-run"
                   onClick={handleRun}
                   disabled={running || selected === 'new'}
@@ -255,6 +357,37 @@ export default function TestScriptsPage() {
                   {running ? t('running', 'Running...') : `▶ ${t('run', 'Run')}`}
                 </button>
               </div>
+            </div>
+
+            <div className="ts-schedule">
+              <label>
+                {t('repeatCount', 'Repeats')}
+                <input
+                  type="number"
+                  min="1"
+                  max="30"
+                  value={form.iterations}
+                  onChange={(e) => setForm((current) => ({ ...current, iterations: e.target.value }))}
+                />
+              </label>
+              <label>
+                {t('repeatInterval', 'Pause, ms')}
+                <input
+                  type="number"
+                  min="0"
+                  max="60000"
+                  value={form.intervalMs}
+                  onChange={(e) => setForm((current) => ({ ...current, intervalMs: e.target.value }))}
+                />
+              </label>
+              <label className="ts-schedule-check">
+                <input
+                  type="checkbox"
+                  checked={form.stopOnFailure}
+                  onChange={(e) => setForm((current) => ({ ...current, stopOnFailure: e.target.checked }))}
+                />
+                {t('stopOnFailure', 'Stop on first failure')}
+              </label>
             </div>
 
             {/* Вкладки */}
@@ -268,16 +401,53 @@ export default function TestScriptsPage() {
                   {tabKey === 'editor' ? t('script', 'Script') : t('runHistory', 'Run History')}
                 </button>
               ))}
+              <button
+                type="button"
+                className={`ts-help-btn ${syntaxOpen ? 'open' : ''}`}
+                aria-expanded={syntaxOpen}
+                onClick={() => setSyntaxOpen((open) => !open)}
+              >
+                {t('syntaxHelp', 'Syntax')}
+              </button>
             </div>
 
-            {/* Редактор кода */}
+            {syntaxOpen && (
+              <div className="ts-syntax-help" role="region" aria-label={t('syntaxHelp', 'Syntax')}>
+                <div className="ts-syntax-help-label">{t('scriptPromptPlaceholder', 'What to check')}</div>
+                <pre>{PROMPT_EXAMPLE}</pre>
+                <pre>{SYNTAX_LINES}</pre>
+                <div className="ts-syntax-help-label">JavaScript</div>
+                <pre>{SYNTAX_JAVASCRIPT}</pre>
+              </div>
+            )}
+
             {activeTab === 'editor' && (
-              <textarea
-                className="ts-code-editor"
-                value={form.code}
-                onChange={(e) => setForm((f) => ({ ...f, code: e.target.value }))}
-                spellCheck={false}
-              />
+              <>
+                <div className="ts-prompt">
+                  <textarea
+                    className="ts-prompt-input"
+                    rows={2}
+                    placeholder={t('scriptPromptPlaceholder', 'What to check')}
+                    value={form.description}
+                    onChange={(e) => setForm((current) => ({ ...current, description: e.target.value }))}
+                  />
+                  <button
+                    type="button"
+                    className="btn-secondary ts-generate-btn"
+                    onClick={handleGenerate}
+                    disabled={generating || !form.description.trim()}
+                  >
+                    {generating ? t('generating', 'Generating...') : t('generateScript', 'Generate')}
+                  </button>
+                </div>
+                {genNote && <p className="ts-gen-note">{genNote}</p>}
+                <textarea
+                  className="ts-code-editor"
+                  value={form.code}
+                  onChange={(e) => setForm((f) => ({ ...f, code: e.target.value }))}
+                  spellCheck={false}
+                />
+              </>
             )}
 
             {/* История запусков */}
@@ -291,40 +461,24 @@ export default function TestScriptsPage() {
                         {lastResult.status.toUpperCase()}
                       </span>
                       <span className="ts-run-meta">
-                        {lastResult.results.filter((r) => r.passed).length} / {lastResult.results.length} passed
+                        <RunSummary summary={lastResult.summary} results={lastResult.results} />
                       </span>
                     </div>
-                    <ul className="ts-results-list">
-                      {lastResult.results.map((r, i) => (
-                        <li key={i} className={`ts-result-item ${r.passed ? 'passed' : 'failed'}`}>
-                          <span className="ts-result-icon">{r.passed ? '✓' : '✗'}</span>
-                          <span className="ts-result-name">{r.assertion}</span>
-                          {!r.passed && <span className="ts-result-msg">{r.message}</span>}
-                        </li>
-                      ))}
-                    </ul>
+                    <ResultList results={lastResult.results} />
                   </div>
                 )}
 
-                {liveRun && (
+                {liveRun && liveRun.runId !== lastResult?.runId && (
                   <div className="ts-run-result">
                     <div className="ts-run-header">
                       <span style={{ color: statusColor(liveRun.status), fontWeight: 700 }}>
                         {liveRun.status.toUpperCase()}
                       </span>
                       <span className="ts-run-meta">
-                        {liveRun.results.filter((r) => r.passed).length} / {liveRun.results.length} passed
+                        <RunSummary summary={liveRun.summary} results={liveRun.results} />
                       </span>
                     </div>
-                    <ul className="ts-results-list">
-                      {liveRun.results.map((r, i) => (
-                        <li key={i} className={`ts-result-item ${r.passed ? 'passed' : 'failed'}`}>
-                          <span className="ts-result-icon">{r.passed ? '✓' : '✗'}</span>
-                          <span className="ts-result-name">{r.assertion}</span>
-                          {!r.passed && <span className="ts-result-msg">{r.message}</span>}
-                        </li>
-                      ))}
-                    </ul>
+                    <ResultList results={liveRun.results} />
                   </div>
                 )}
 
@@ -339,21 +493,13 @@ export default function TestScriptsPage() {
                             {run.status.toUpperCase()}
                           </span>
                           <span className="ts-run-meta">
-                            {run.results.filter((r) => r.passed).length}/{run.results.length} passed
+                            <RunSummary summary={run.summary} results={run.results} />
                           </span>
                           <span className="ts-run-date">
                             {new Date(run.createdAt).toLocaleString()}
                           </span>
                         </div>
-                        <ul className="ts-results-list">
-                          {run.results.map((r, i) => (
-                            <li key={i} className={`ts-result-item ${r.passed ? 'passed' : 'failed'}`}>
-                              <span className="ts-result-icon">{r.passed ? '✓' : '✗'}</span>
-                              <span className="ts-result-name">{r.assertion}</span>
-                              {!r.passed && <span className="ts-result-msg">{r.message}</span>}
-                            </li>
-                          ))}
-                        </ul>
+                        <ResultList results={run.results} />
                       </div>
                     ))}
                   </div>
@@ -372,5 +518,41 @@ export default function TestScriptsPage() {
         )}
       </div>
     </div>
+  );
+}
+
+function RunSummary({ summary, results }) {
+  const { t } = useI18n();
+  const passed = (results || []).filter((result) => result.passed).length;
+  const total = (results || []).length;
+  if (!summary || summary.iterations <= 1) {
+    return <>{passed} / {total} {t('passedShort', 'passed')}</>;
+  }
+  return (
+    <>
+      {summary.passedIterations}/{summary.completed} {t('ofRepeats', 'of')} {summary.iterations}
+      {summary.stoppedEarly ? ` · ${t('stoppedAt', 'stopped at')} ${summary.failedIteration}` : ''}
+      {` · ${summary.minMs}/${summary.avgMs}/${summary.maxMs} ${t('ms', 'ms')}`}
+      {summary.savedVariables?.length ? ` · ${summary.savedVariables.join(', ')}` : ''}
+    </>
+  );
+}
+
+function ResultList({ results }) {
+  const rows = results || [];
+  const showIteration = rows.some((result) => (result.iteration || 1) > 1);
+  return (
+    <ul className="ts-results-list">
+      {rows.map((result, index) => (
+        <li key={`${result.iteration || 1}-${index}`} className={`ts-result-item ${result.passed ? 'passed' : 'failed'}`}>
+          <span className="ts-result-icon">{result.passed ? '✓' : '✗'}</span>
+          <span className="ts-result-name">
+            {showIteration ? `#${result.iteration || 1} ` : ''}
+            {result.assertion}
+          </span>
+          {!result.passed && <span className="ts-result-msg">{result.message}</span>}
+        </li>
+      ))}
+    </ul>
   );
 }

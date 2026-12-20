@@ -58,7 +58,7 @@ export const executeRequest = async (userId, { method, url, headers, queryParams
     };
 
     // Body только для методов которые его поддерживают
-    if (['POST', 'PUT', 'PATCH'].includes(method.toUpperCase()) && resolvedBody) {
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method.toUpperCase()) && resolvedBody) {
       fetchOptions.body = resolvedBody;
     }
 

@@ -7,6 +7,7 @@ import {
 import useAppStore from '../store/appStore.js';
 import { showConfirm } from '../lib/showConfirm.jsx';
 import { useI18n } from '../i18n/useI18n.js';
+import { X } from 'lucide-react';
 
 export default function EnvironmentsPage() {
   const { t } = useI18n();
@@ -17,11 +18,9 @@ export default function EnvironmentsPage() {
 
   useEffect(() => {
     getEnvironments()
-      .then((res) => {
-        setEnvironments(res.data.data);
-        setLoading(false);
-      })
-      .catch(console.error);
+      .then((res) => setEnvironments(res.data.data))
+      .catch(console.error)
+      .finally(() => setLoading(false));
   }, []);
 
   // Открыть окружение для редактирования
@@ -98,9 +97,13 @@ export default function EnvironmentsPage() {
               >
                 <span>{env.name}</span>
                 <button
-                  className="btn-icon danger"
+                  type="button"
+                  className="kv-remove"
+                  aria-label={t('delete', 'Delete')}
                   onClick={(e) => { e.stopPropagation(); handleDelete(env.id); }}
-                >✕</button>
+                >
+                  <X size={18} strokeWidth={1.75} />
+                </button>
               </li>
             ))}
           </ul>
@@ -131,12 +134,13 @@ export default function EnvironmentsPage() {
                       value={v.value}
                       onChange={(e) => updateVar(i, 'value', e.target.value)}
                     />
-                    <button type="button" className="btn-icon danger" onClick={() => removeVar(i)}>✕</button>
+                    <button type="button" className="kv-remove" aria-label={t('delete', 'Delete')} onClick={() => removeVar(i)}>
+                      <X size={18} strokeWidth={1.75} />
+                    </button>
                   </div>
                 ))}
                 <button type="button" className="btn-add-kv" onClick={addVar}>
-                  <span className="btn-add-kv__icon" aria-hidden>+</span>
-                  {t('addVariable', 'Add variable')}
+                  + {t('addVariable', 'Add variable')}
                 </button>
               </div>
               <button type="submit" className="btn-primary" style={{ marginTop: '1rem' }}>

@@ -19,3 +19,5 @@ export const exportCollection = async (id, name) => {
 
 // Импорт — отправляем JSON-объект на сервер
 export const importCollection = (data) => api.post('/collections/import', data);
+export const runCollection = (id, data) => api.post(`/collections/${id}/run`, data || {});
+export const getCollectionRuns = (id) => api.get(`/collections/${id}/runs`);

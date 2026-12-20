@@ -84,7 +84,7 @@ const runSingleRequest = async ({ method, url, headers, body, timeoutMs }) => {
     const response = await fetch(url, {
       method: method.toUpperCase(),
       headers,
-      body: ['POST', 'PUT', 'PATCH'].includes(method.toUpperCase()) ? body : undefined,
+      body: ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method.toUpperCase()) ? body : undefined,
       signal: controller.signal,
     });
     clearTimeout(timeoutId);
